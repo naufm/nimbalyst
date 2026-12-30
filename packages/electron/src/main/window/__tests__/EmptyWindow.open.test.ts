@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('electron', () => ({ BrowserWindow: { fromWebContents: () => null }, dialog: {} }));
 vi.mock('fs/promises', () => ({ readdir: vi.fn().mockResolvedValue([]) }));
 vi.mock('../../utils/FileTree', () => ({ resolveEntryType: vi.fn() }));
-vi.mock('../../utils/fileFilters', () => ({ shouldExcludeDir: vi.fn(), shouldExcludePath: vi.fn() }));
+vi.mock('../../utils/fileFilters', () => ({ shouldExcludeWalkedDir: vi.fn() }));
 vi.mock('../../utils/store', () => ({
   getRecentItems: vi.fn(() => []), addToRecentItems: mocks.addToRecentItems, store: {},
   getWorkspaceWindowState: () => ({ bounds: { x: 10, y: 20, width: 1000, height: 700 } }),

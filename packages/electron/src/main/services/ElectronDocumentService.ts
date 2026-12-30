@@ -65,7 +65,7 @@ import {
 } from '@nimbalyst/runtime/plugins/TrackerPlugin/documentHeader/frontmatterUtils';
 import { globalRegistry } from '@nimbalyst/tracker-schema';
 import { database } from '../database/PGLiteDatabaseWorker';
-import { isExcludedFromTrackerProjection, shouldExcludeDir, shouldExcludePath } from '../utils/fileFilters';
+import { isExcludedFromTrackerProjection, shouldExcludeWalkedDir } from '../utils/fileFilters';
 import { isInLocalWikiFolder, localWikiFolderWithin } from './localWiki/localWikiLocation';
 import { isLocalWikiItemId, refuseLocalWikiItem } from './localWiki/localWikiItemIds';
 import { isRendererUnsupportedImage, resolveImageExtension, sniffImageExtension } from '../utils/imageFormat';
@@ -858,7 +858,7 @@ export class ElectronDocumentService implements DocumentService {
 
           if (stats.isDirectory()) {
             // Use centralized directory exclusion logic (worktrees, node_modules, .git, etc.)
-            if (shouldExcludeDir(item) || shouldExcludePath(fullPath)) {
+            if (shouldExcludeWalkedDir(item, fullPath)) {
               continue;
             }
             // Add directory as a mentionable document for @ mentions

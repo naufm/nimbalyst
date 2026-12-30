@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { stat } from 'fs/promises';
-import { getFolderContents, listFolderFilesRecursive } from '../FileTree';
+import { getFolderContents, getFolderListing, listFolderFilesRecursive } from '../FileTree';
+import { getWorkspaceFiles } from '../../window/workspaceFileScan';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -453,5 +454,42 @@ describe('FileTree Natural Sorting', () => {
             'cherry.md',
             'DELTA.md'
         ]);
+    });
+});
+
+// #1349: exclusions apply to folders inside the workspace, never to the folders
+// that contain it.
+describe.each(['.claude/worktrees/core', '.worktrees/core', 'dist'])('workspace root at %s', (rootPath) => {
+    let tempDir: string;
+    let root: string;
+
+    beforeEach(() => {
+        tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'filetree-excluded-root-'));
+        root = path.join(tempDir, rootPath);
+        for (const file of ['src/nested/app.ts', 'dist/bundle.js', 'worktrees/other/copy.ts', 'nimbalyst-local/attachments/staged.txt', 'nimbalyst-local/plans/plan.md']) {
+            fs.mkdirSync(path.join(root, path.dirname(file)), { recursive: true });
+            fs.writeFileSync(path.join(root, file), '');
+        }
+        fs.writeFileSync(path.join(root, 'README.md'), '');
+    });
+
+    afterEach(() => {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    const expectedFiles = ['nimbalyst-local/plans/plan.md', 'README.md', 'src/nested/app.ts'];
+
+    it('lists subfolders at every depth and still hides excluded folders inside the root', async () => {
+        const tree = await getFolderContents(root);
+        expect(tree.map(item => item.name)).toEqual(['nimbalyst-local', 'src', 'README.md']);
+        expect(tree[0].children?.map(item => item.name)).toEqual(['plans']);
+        expect(tree[1].children?.[0].children?.map(item => item.name)).toEqual(['app.ts']);
+        expect((await getFolderListing(root))?.map(item => item.name)).toEqual(['nimbalyst-local', 'src', 'README.md']);
+    });
+
+    it('finds the same files in the recursive listings', async () => {
+        expect((await listFolderFilesRecursive(root)).files).toEqual(expectedFiles);
+        const { files } = await getWorkspaceFiles(root);
+        expect(files.map(file => file.split(path.sep).join('/')).sort()).toEqual([...expectedFiles].sort());
     });
 });

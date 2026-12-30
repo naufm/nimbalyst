@@ -56,7 +56,7 @@ import {
 import { sessionEditQuota } from '../SessionEditQuota';
 import { shellBeforeContentLedger } from './shellBeforeContentLedger';
 import { notifySessionFilesUpdated } from '../sessionFilesNotify';
-import { pathContainsExcludedDir } from '../../utils/fileFilters';
+import { shouldExcludePath } from '../../utils/fileFilters';
 import { isFileInWorkspaceOrWorktree } from '../../utils/workspaceDetection';
 import {
   readFileContentOrNull,
@@ -580,7 +580,7 @@ export async function extractFilePathsFromCommand(
       // Resolve symlinks so boundary check cannot be bypassed via symlinks.
       const realPath = await fs.promises.realpath(candidate);
       if (!isFileInWorkspaceOrWorktree(realPath, workspacePath)) return;
-      if (pathContainsExcludedDir(realPath)) return;
+      if (shouldExcludePath(realPath, workspacePath)) return;
       // Skip non-regular files (directories, sockets, fifos). Bash commands
       // routinely reference directories as positional args; without this
       // filter every such mention later fails `readFile` with EISDIR.

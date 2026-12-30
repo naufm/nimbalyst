@@ -104,6 +104,19 @@ describe('scan recovery (NIM-879)', () => {
     expect((service as any).lastScanStoppedEarly).toBe(false);
   });
 
+  it('scans subfolders of a workspace that sits under an excluded folder name (#1349)', async () => {
+    const root = path.join(tempDir, '.claude', 'worktrees', 'core');
+    for (const file of ['docs/guide.md', 'dist/output.md']) {
+      await fs.mkdir(path.join(root, path.dirname(file)), { recursive: true });
+      await fs.writeFile(path.join(root, file), '# body\n', 'utf8');
+    }
+
+    service = new ElectronDocumentService(root);
+    const documents = await (service as any).scanDocuments(120000);
+
+    expect(documents.map((doc: any) => doc.path).sort()).toEqual(['docs', path.join('docs', 'guide.md')]);
+  });
+
   it('uses numeric frontmatter dates as stable tracker fallback timestamps', async () => {
     const updatedAt = Date.parse('2023-11-14T22:13:20.000Z');
     service = new ElectronDocumentService(tempDir);

@@ -85,7 +85,7 @@ class WorkspaceFileEditAttributionServiceImpl {
   ingestWatcherEvent(rawEvent: WorkspaceFileEditEvent): void {
     const workspacePath = path.resolve(rawEvent.workspacePath);
     const filePath = path.resolve(rawEvent.filePath);
-    if (shouldExcludePath(filePath)) {
+    if (shouldExcludePath(filePath, workspacePath)) {
       return;
     }
     const event: WorkspaceFileEditEvent = {

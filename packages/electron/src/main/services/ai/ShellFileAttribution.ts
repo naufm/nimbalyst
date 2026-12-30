@@ -29,7 +29,7 @@ export interface ShellAttributionDependencies {
   drainEvents?(workspace: string): Promise<void>;
   activity?(generation: string, id: string, active: boolean): Promise<void>;
   observation?(generation: string, healthy: boolean): void;
-  read(file: string): Promise<ShellFileState | null>;
+  read(file: string, workspace: string): Promise<ShellFileState | null>;
   knownWrite(file: string, state: ShellFileState | null): boolean;
   /** Sessions outside this service that may change `filePath`, frozen when its event arrives. */
   otherSessions(workspace: string, filePath: string, observedAt: number): string[];
@@ -419,7 +419,7 @@ export class ShellFileAttribution {
     this.pending++;
     this.queue = this.queue
       .then(async () => {
-        const state = await this.deps.read(filePath),
+        const state = await this.deps.read(filePath, workspace),
           fingerprint = state?.fingerprint ?? null;
         const cached = this.cache.get(filePath);
         this.cache.delete(filePath);

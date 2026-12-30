@@ -2,7 +2,7 @@ import { Dirent } from 'fs';
 import { readdir, stat } from 'fs/promises';
 import { join } from 'path';
 import { FileTreeItem } from '../types';
-import { shouldExcludeDir, shouldExcludePath } from './fileFilters';
+import { shouldExcludeWalkedDir } from './fileFilters';
 
 /**
  * Resolve a directory entry's type, following symlinks to their target.
@@ -106,7 +106,7 @@ export async function listFolderFilesRecursive(
             const relativePath = relativePrefix ? `${relativePrefix}/${entry.name}` : entry.name;
 
             if (resolved.isDir) {
-                if (shouldExcludeDir(entry.name) || shouldExcludePath(fullPath)) continue;
+                if (shouldExcludeWalkedDir(entry.name, fullPath)) continue;
                 subdirectories.push({ path: fullPath, prefix: relativePath });
             } else if (resolved.isFile) {
                 if (files.length >= limit) {
@@ -174,7 +174,7 @@ async function readFolder(
         const symlinks: Dirent[] = [];
 
         const isDisplayable = (name: string, fullPath: string, isDir: boolean, isFile: boolean) =>
-            isDir ? !(shouldExcludeDir(name) || shouldExcludePath(fullPath)) : isFile;
+            isDir ? !shouldExcludeWalkedDir(name, fullPath) : isFile;
         const addItem = (name: string, fullPath: string, isDir: boolean, isFile: boolean) => {
             if (!isDisplayable(name, fullPath, isDir, isFile)) return;
             result.push(isDir

@@ -452,6 +452,19 @@ describe('extractFilePathsFromCommand', () => {
     expect(result).toEqual([]);
   });
 
+  it('returns files of a workspace that sits under an excluded folder name (#1349)', async () => {
+    const worktree = path.join(workspaceRoot, '.claude', 'worktrees', 'core');
+    const kept = path.join(worktree, 'src', 'app.ts');
+    const excluded = path.join(worktree, 'dist', 'bundle.js');
+    for (const file of [kept, excluded]) {
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await fs.promises.writeFile(file, '');
+    }
+    const command = `cat ${kept} ${excluded}`;
+    expect(await extractFilePathsFromCommand(command, worktree, worktree)).toEqual([kept]);
+    expect(await extractFilePathsFromCommand(command, workspaceRoot, workspaceRoot)).toEqual([]);
+  });
+
   it('strips trailing punctuation from absolute path matches', async () => {
     // The extractor strips trailing );:, so a command like
     // `(cat /path/file);` still resolves to /path/file.

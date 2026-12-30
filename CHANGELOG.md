@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 <!-- Bug fixes go here -->
+- A project whose own path contains a folder name such as `worktrees`, `dist`, or `build` (for example a git worktree in `.claude/worktrees/`) shows its subfolders in the file tree and finds its files in Quick Open, content search, and `@` mentions.
 
 ### Removed
 <!-- Removed features go here -->

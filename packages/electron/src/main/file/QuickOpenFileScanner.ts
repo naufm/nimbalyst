@@ -31,18 +31,21 @@ const NIMBALYST_LOCAL_DIRNAME = 'nimbalyst-local';
 
 const CONTENT_SEARCH_MAX_FILES = 50;
 
-async function runRipgrepFiles(rootPath: string, options?: { noIgnore?: boolean }): Promise<string[]> {
+// `target` is relative to `rootPath`, which stays ripgrep's cwd so the exclude
+// globs only see folders inside the workspace (#1349).
+async function runRipgrepFiles(rootPath: string, target = '.', options?: { noIgnore?: boolean }): Promise<string[]> {
     const rgArgs = [
         '--files',
         '--hidden',  // Include dotfiles like .gitignore
         ...(options?.noIgnore ? ['--no-ignore'] : []),
         ...RIPGREP_EXCLUDE_ARGS_ARRAY,
-        rootPath
+        '--',
+        target
     ];
 
     const files: string[] = [];
-    await streamRipgrepLines(rgArgs, line => {
-        if (line.trim()) files.push(path.normalize(line));
+    await streamRipgrepLines(rgArgs, rootPath, line => {
+        if (line.trim()) files.push(path.join(rootPath, line));
         return true;
     });
     return files;
@@ -90,11 +93,11 @@ export async function findWorkspaceFiles(dir: string): Promise<string[]> {
     const baseFiles = await runRipgrepFiles(dir);
     const nimbalystLocalPath = path.join(dir, NIMBALYST_LOCAL_DIRNAME);
     const extraFiles = existsSync(nimbalystLocalPath)
-      ? await runRipgrepFiles(nimbalystLocalPath, { noIgnore: true })
+      ? await runRipgrepFiles(dir, NIMBALYST_LOCAL_DIRNAME, { noIgnore: true })
       : [];
     const nestedRepoFiles: string[] = [];
     for (const repo of await listIgnoredNestedRepositories(dir)) {
-        nestedRepoFiles.push(...await runRipgrepFiles(repo));
+        nestedRepoFiles.push(...await runRipgrepFiles(dir, path.relative(dir, repo)));
     }
 
     return Array.from(new Set([...baseFiles, ...extraFiles, ...nestedRepoFiles]))
@@ -105,15 +108,31 @@ export async function findWorkspaceFiles(dir: string): Promise<string[]> {
         });
 }
 
+/** One workspace root and the directories to search in it, relative to it. */
+export interface ContentSearchRoot {
+    root: string;
+    targets: string[];
+}
+
 /**
- * The directories a content search names on the ripgrep command line: the
- * workspace roots plus the clones their ignore rules hide (#1449), each once.
- * ripgrep searches a directory named explicitly even when an enclosing repo
- * ignores it, and a clone the user also attached as a root is not searched twice.
+ * The directories a content search names on each root's ripgrep command line:
+ * the root plus the clones its ignore rules hide (#1449), each once. ripgrep
+ * searches a directory named explicitly even when an enclosing repo ignores it,
+ * and a clone the user also attached as a root is not searched twice.
  */
-export async function listContentSearchRoots(roots: string[]): Promise<string[]> {
-    const nested = await Promise.all(roots.map(root => listIgnoredNestedRepositories(root)));
-    return Array.from(new Set([...roots, ...nested.flat()].map(dir => path.resolve(dir))));
+export async function listContentSearchRoots(roots: string[]): Promise<ContentSearchRoot[]> {
+    const uniqueRoots = Array.from(new Set(roots.map(root => path.resolve(root))));
+    const nested = await Promise.all(uniqueRoots.map(root => listIgnoredNestedRepositories(root)));
+    const seen = new Set(uniqueRoots);
+    return uniqueRoots.map((root, index) => {
+        const targets = ['.'];
+        for (const repo of nested[index].map(dir => path.resolve(dir))) {
+            if (seen.has(repo)) continue;
+            seen.add(repo);
+            targets.push(path.relative(root, repo));
+        }
+        return { root, targets };
+    });
 }
 
 export interface ContentSearchResult {
@@ -124,32 +143,32 @@ export interface ContentSearchResult {
 
 // ripgrep's --json output groups each file's matches together, so stopping at
 // the first match in file N+1 keeps every match from the first N files.
-export async function searchFileContent(
-    roots: string[],
+async function searchRootContent(
+    { root, targets }: ContentSearchRoot,
     query: string,
-    { typeArgs = QUICKOPEN_FILE_TYPE_ARGS, maxFiles = CONTENT_SEARCH_MAX_FILES }: { typeArgs?: string[]; maxFiles?: number } = {},
-): Promise<ContentSearchResult[]> {
+    typeArgs: string[],
+    maxFiles: number,
+): Promise<Map<string, ContentSearchResult>> {
     const rgArgs = [
         ...typeArgs,
         '-i',
         '--json',
         ...RIPGREP_EXCLUDE_ARGS_ARRAY,
+        '--',
         query,
-        // ripgrep takes N search roots directly, so a multi-root
-        // workspace is one invocation, not one per root.
-        ...roots,
+        ...targets,
     ];
 
     const resultsByFile = new Map<string, ContentSearchResult>();
-    await streamRipgrepLines(rgArgs, line => {
+    await streamRipgrepLines(rgArgs, root, line => {
         try {
             const item = JSON.parse(line);
             if (item.type !== 'match') return true;
-            const filePath = item.data.path.text;
+            const filePath = path.join(root, item.data.path.text);
             let result = resultsByFile.get(filePath);
             if (!result) {
                 if (resultsByFile.size >= maxFiles) return false;
-                result = { path: path.normalize(filePath), isContentMatch: true, matches: [] };
+                result = { path: filePath, isContentMatch: true, matches: [] };
                 resultsByFile.set(filePath, result);
             }
             result.matches.push({
@@ -163,6 +182,31 @@ export async function searchFileContent(
         }
         return true;
     });
-    return Array.from(resultsByFile.values());
+    return resultsByFile;
+}
+
+/**
+ * One ripgrep run per root: ripgrep judges the exclude globs from a single
+ * folder, which has to be the root being searched (#1349).
+ */
+export async function searchFileContent(
+    roots: ContentSearchRoot[],
+    query: string,
+    { typeArgs = QUICKOPEN_FILE_TYPE_ARGS, maxFiles = CONTENT_SEARCH_MAX_FILES }: { typeArgs?: string[]; maxFiles?: number } = {},
+): Promise<ContentSearchResult[]> {
+    const settled = await Promise.allSettled(roots.map(root => searchRootContent(root, query, typeArgs, maxFiles)));
+    // Keyed by path, so a file under two overlapping roots is listed once.
+    const resultsByFile = new Map<string, ContentSearchResult>();
+    const failures: unknown[] = [];
+    for (const outcome of settled) {
+        if (outcome.status === 'rejected') failures.push(outcome.reason);
+        else for (const [file, result] of outcome.value) resultsByFile.set(file, result);
+    }
+    // An attached folder that is gone must not hide the other roots' matches.
+    if (failures.length > 0) {
+        if (failures.length === roots.length) throw failures[0];
+        console.warn('[SEARCH] Content search failed for some workspace roots:', failures);
+    }
+    return Array.from(resultsByFile.values()).slice(0, maxFiles);
 }
 

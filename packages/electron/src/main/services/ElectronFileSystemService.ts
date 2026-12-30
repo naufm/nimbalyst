@@ -21,7 +21,7 @@ import type {
 } from '@nimbalyst/runtime';
 import { logger } from '../utils/logger';
 import { SafePathValidator } from '../security/SafePathValidator';
-import { shouldExcludeFile, shouldExcludeDir, shouldExcludePath, GLOB_EXCLUDE_PATTERNS } from '../utils/fileFilters';
+import { shouldExcludeFile, shouldExcludePath, GLOB_EXCLUDE_PATTERNS } from '../utils/fileFilters';
 import { getRipgrepPath } from './ripgrepPath';
 
 const execFileAsync = promisify(execFile);
@@ -175,13 +175,17 @@ export class ElectronFileSystemService implements FileSystemService {
       logger.ai.info('[FileSystemService] Listing files', { path: basePath, pattern: options?.pattern });
 
       if (options?.pattern && options?.recursive !== false) {
-        // Use glob for pattern matching with centralized exclusion patterns
-        const pattern = join(basePath, options.pattern);
-        const files = await glob(pattern, {
+        // Use glob for pattern matching with centralized exclusion patterns.
+        // They are matched relative to `cwd`, so a folder that contains the
+        // workspace never counts (#1349). `./` keeps a rooted pattern in `cwd`.
+        const matches = await glob(`./${options.pattern}`, {
+          cwd: basePath,
+          absolute: true,
           ignore: GLOB_EXCLUDE_PATTERNS,
           dot: options?.includeHidden,
           maxDepth: options?.maxDepth || 3
         });
+        const files = matches.filter(filePath => !shouldExcludePath(filePath, this.workspacePath));
 
         const results = await Promise.all(files.map(async (filePath) => {
           const stats = await stat(filePath);
@@ -206,9 +210,7 @@ export class ElectronFileSystemService implements FileSystemService {
               if (!options?.includeHidden && item.name.startsWith('.')) {
                 return false;
               }
-              if (item.isDirectory() && (
-                shouldExcludeDir(item.name) || shouldExcludePath(join(basePath, item.name))
-              )) {
+              if (item.isDirectory() && shouldExcludePath(join(basePath, item.name), this.workspacePath)) {
                 return false;
               }
               return true;

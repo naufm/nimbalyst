@@ -1,7 +1,7 @@
 import { join } from 'path';
 import { readdir } from 'fs/promises';
 import { resolveEntryType } from '../utils/FileTree';
-import { shouldExcludeDir, shouldExcludePath } from '../utils/fileFilters';
+import { shouldExcludeWalkedDir } from '../utils/fileFilters';
 
 /**
  * All files in a workspace under a file budget and a depth budget. Returns
@@ -44,7 +44,7 @@ export async function getWorkspaceFiles(
       const { isDir, isFile } = resolved;
 
       if (isDir) {
-        if (shouldExcludeDir(item.name) || shouldExcludePath(join(workspacePath, itemPath))) continue;
+        if (shouldExcludeWalkedDir(item.name, join(workspacePath, itemPath))) continue;
         const result = await getWorkspaceFiles(workspacePath, itemPath, maxFiles - files.length, maxDepth, currentDepth + 1);
         files.push(...result.files);
         if (result.limited) {

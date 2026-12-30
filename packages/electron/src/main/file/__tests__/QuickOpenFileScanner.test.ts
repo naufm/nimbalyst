@@ -14,7 +14,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { rgPath } from '@vscode/ripgrep';
 import { assertGitSandbox, FIXTURE_IDENTITY_ARGS, gitSandboxEnv } from '../../services/testSupport/gitTestSandbox';
-import { QUICKOPEN_FILE_TYPE_ARGS, RIPGREP_EXCLUDE_ARGS_ARRAY } from '../../utils/fileFilters';
+import { QUICKOPEN_FILE_TYPE_ARGS } from '../../utils/fileFilters';
 
 vi.mock('../../services/ripgrepPath', async importOriginal => ({
   ...await importOriginal<typeof import('../../services/ripgrepPath')>(),
@@ -94,18 +94,71 @@ describe('findWorkspaceFiles with nested repositories (#1449)', () => {
     write(path.join(outer, 'generated', 'ignored.md'), `${needle}\n`);
     const roots = await listContentSearchRoots([outer, inner]);
 
-    expect(roots).toEqual([outer, inner, path.join(outer, 'mirror')]);
     // Exercise the argument shapes used by both content-search handlers.
-    for (const types of [QUICKOPEN_FILE_TYPE_ARGS, ['--type', 'md']]) {
-      const stdout = execFileSync(rgPath, [
-        ...types, '-i', '--json', ...RIPGREP_EXCLUDE_ARGS_ARRAY, needle, ...roots,
-      ], { encoding: 'utf8' });
-      const matches = stdout.trim().split('\n').map(line => JSON.parse(line))
-        .filter(item => item.type === 'match');
-      expect(matches.map(item => path.normalize(item.data.path.text)))
-        .toEqual([path.join(inner, 'src', 'content.md')]);
-      expect(matches[0].data.lines.text).toBe(`${needle}\n`);
+    for (const typeArgs of [QUICKOPEN_FILE_TYPE_ARGS, ['--type', 'md']]) {
+      const results = await searchFileContent(roots, needle, { typeArgs });
+      expect(results.map(result => result.path)).toEqual([path.join(inner, 'src', 'content.md')]);
+      expect(results[0].matches.map(match => match.text)).toEqual([needle]);
     }
+  });
+});
+
+// #1349: the exclude globs apply inside the workspace, never to the folders that
+// contain it, so a worktree kept in `.claude/worktrees/` is searchable.
+describe('workspace root under an excluded folder name (#1349)', () => {
+  let worktree: string;
+
+  beforeEach(() => {
+    write(path.join(outer, '.git', 'info', 'exclude'), '/.claude/worktrees/\n');
+    worktree = path.join(outer, '.claude', 'worktrees', 'core');
+    git(['worktree', 'add', '-b', 'core', worktree], outer);
+    write(path.join(worktree, 'src', 'nested', 'app.ts'), 'worktree-needle\n');
+    write(path.join(worktree, 'dist', 'bundle.js'), 'worktree-needle\n');
+    write(path.join(worktree, 'nimbalyst-local', 'plans', 'plan.md'), 'worktree-needle\n');
+    write(path.join(worktree, 'nimbalyst-local', 'attachments', 'staged.md'), 'worktree-needle\n');
+  });
+
+  it('indexes files and folders of a linked worktree, minus its own excluded folders', async () => {
+    const index = await buildQuickOpenCacheForRoot(worktree);
+    const paths = relativeTo(worktree, index.map(item => item.path));
+
+    expect(paths).toEqual(expect.arrayContaining([
+      'README.md', 'src', 'src/nested', 'src/nested/app.ts', 'nimbalyst-local/plans/plan.md',
+    ]));
+    expect(paths.filter(file => /^dist|attachments/.test(file))).toEqual([]);
+  });
+
+  it('searches content in a linked worktree, minus its own excluded folders', async () => {
+    const results = await searchFileContent(await listContentSearchRoots([worktree]), 'worktree-needle');
+
+    expect(relativeTo(worktree, results.map(result => result.path)))
+      .toEqual(['nimbalyst-local/plans/plan.md', 'src/nested/app.ts']);
+  });
+
+  it('keeps worktrees and vendored clones out of the containing repo results', async () => {
+    write(path.join(outer, '.git', 'info', 'exclude'), '/.claude/worktrees/\n/vendor/\n');
+    initRepo(path.join(outer, 'vendor'), { 'lib/index.ts': 'worktree-needle\n' });
+
+    expect(relativeTo(outer, await findWorkspaceFiles(outer)).filter(file => /^(\.claude|vendor)\//.test(file))).toEqual([]);
+    expect(await searchFileContent(await listContentSearchRoots([outer]), 'worktree-needle')).toEqual([]);
+  });
+
+  it('keeps the matches of other roots when an attached folder is gone', async () => {
+    const roots = await listContentSearchRoots([worktree, path.join(tmpRoot, 'gone')]);
+
+    expect(await searchFileContent(roots, 'worktree-needle')).toHaveLength(2);
+    await expect(searchFileContent(roots.slice(1), 'worktree-needle')).rejects.toThrow();
+  });
+
+  it('searches the repo and its attached worktree together', async () => {
+    write(path.join(outer, 'docs', 'note.md'), 'worktree-needle\n');
+    const results = await searchFileContent(await listContentSearchRoots([outer, worktree]), 'worktree-needle');
+
+    expect(relativeTo(outer, results.map(result => result.path))).toEqual([
+      '.claude/worktrees/core/nimbalyst-local/plans/plan.md',
+      '.claude/worktrees/core/src/nested/app.ts',
+      'docs/note.md',
+    ]);
   });
 });
 
@@ -150,12 +203,12 @@ describe('large workspaces', () => {
     try {
       const body = Array.from({ length: 1000 }, (_, i) => `needle ${i} ${'x'.repeat(80)}`).join('\n');
       await Promise.all(Array.from({ length: 60 }, (_, i) => writeFile(path.join(contentRoot, `file-${i}.md`), body)));
-      const results = await searchFileContent([contentRoot], 'NEEDLE');
+      const results = await searchFileContent(await listContentSearchRoots([contentRoot]), 'NEEDLE');
       expect(results).toHaveLength(50);
       expect(results.every(result => result.matches.length === 1000)).toBe(true);
 
       await writeFile(path.join(contentRoot, 'code.ts'), 'needle\n');
-      const markdownOnly = await searchFileContent([contentRoot], 'NEEDLE', { typeArgs: ['--type', 'md'], maxFiles: 100 });
+      const markdownOnly = await searchFileContent(await listContentSearchRoots([contentRoot]), 'NEEDLE', { typeArgs: ['--type', 'md'], maxFiles: 100 });
       expect(markdownOnly).toHaveLength(60);
       expect(markdownOnly.every(result => result.path.endsWith('.md'))).toBe(true);
     } finally {

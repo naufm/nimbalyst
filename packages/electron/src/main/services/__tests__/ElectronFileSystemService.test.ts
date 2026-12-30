@@ -25,6 +25,7 @@ vi.mock('../utils/logger', () => ({
 // Import modules after mocks
 import { ElectronFileSystemService } from '../ElectronFileSystemService';
 import * as fs from 'fs/promises';
+import { join } from 'path';
 import { glob } from 'glob';
 
 describe('ElectronFileSystemService', () => {
@@ -243,6 +244,23 @@ describe('ElectronFileSystemService', () => {
       expect(result.success).toBe(true);
       expect(result.files).toHaveLength(1);
       expect(result.files?.[0].name).toBe('src');
+    });
+
+    it('judges exclusions from the workspace root, not the folders above it (#1349)', async () => {
+      const root = '/repo/.claude/worktrees/core';
+      const nested = new ElectronFileSystemService(root);
+      (fs.readdir as Mock).mockResolvedValue([
+        { name: 'src', isDirectory: () => true },
+        { name: 'dist', isDirectory: () => true },
+      ]);
+      (fs.stat as Mock).mockResolvedValue({ size: 0, mtime: new Date(), isDirectory: () => true });
+      vi.mocked(glob).mockResolvedValue([`${root}/src/app.ts`, `${root}/src/dist/bundle.js`] as any);
+
+      expect((await nested.listFiles({})).files?.map(file => file.name)).toEqual(['src']);
+
+      expect((await nested.listFiles({ path: 'src', pattern: '**/*' })).files).toHaveLength(1);
+      expect(vi.mocked(glob).mock.calls[0][1]).toMatchObject({ cwd: join(root, 'src'), absolute: true });
+      nested.destroy();
     });
   });
 

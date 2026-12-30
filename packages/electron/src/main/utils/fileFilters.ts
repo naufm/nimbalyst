@@ -5,6 +5,7 @@
  * to ensure we exclude worktrees, build artifacts, and other undesired files/directories.
  */
 
+import path from 'path';
 import { hasCustomEditor } from '../extensions/RegisteredFileTypes';
 
 // The built-in Media Viewer streams video formats from its asset URL.
@@ -84,8 +85,21 @@ export function isAttachmentStagingPath(fullPath: string): boolean {
   return /(?:^|\/)nimbalyst-local\/attachments(?:\/|$)/.test(normalized);
 }
 
-export function shouldExcludePath(fullPath: string): boolean {
-  return isAttachmentStagingPath(fullPath) || pathContainsExcludedDir(fullPath);
+/**
+ * For a walk that descends from the workspace root and so has already checked
+ * every folder above this one. Checking the full path instead would hide every
+ * folder of a workspace kept in, say, `.claude/worktrees/` (#1349).
+ */
+export function shouldExcludeWalkedDir(dirName: string, fullPath: string): boolean {
+  return shouldExcludeDir(dirName) || isAttachmentStagingPath(fullPath);
+}
+
+/**
+ * For a path that did not come from a walk. Only folders below `rootPath`
+ * count, not the ones that contain it (#1349).
+ */
+export function shouldExcludePath(fullPath: string, rootPath: string): boolean {
+  return isAttachmentStagingPath(fullPath) || pathContainsExcludedDir(path.relative(rootPath, fullPath));
 }
 
 /**
@@ -101,12 +115,12 @@ export function isExcludedFromTrackerProjection(relativePath: string): boolean {
 }
 
 /**
- * Check if a path component contains an excluded directory
- * Useful for checking full paths to ensure no part of the path contains excluded dirs
+ * Check if any part of a workspace-relative path is an excluded directory.
+ * For an absolute path use `shouldExcludePath`, which needs the root.
  */
-export function pathContainsExcludedDir(fullPath: string): boolean {
-  if (isAttachmentStagingPath(fullPath)) return true;
-  const parts = fullPath.split(/[/\\]/);
+export function pathContainsExcludedDir(relativePath: string): boolean {
+  if (isAttachmentStagingPath(relativePath)) return true;
+  const parts = relativePath.split(/[/\\]/);
   return parts.some(part => shouldExcludeDir(part));
 }
 

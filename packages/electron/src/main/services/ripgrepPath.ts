@@ -73,10 +73,13 @@ export function getRipgrepPath(): string {
  * Exit code 1 (nothing matched) resolves. Exit code 2 with output also
  * resolves: ripgrep reports an unreadable directory that way while still
  * listing the rest of the tree.
+ *
+ * `cwd` is the folder ripgrep judges `--glob` patterns from. For a search path
+ * outside it, ripgrep matches them against the whole absolute path.
  */
-export function streamRipgrepLines(args: string[], onLine: (line: string) => boolean): Promise<void> {
+export function streamRipgrepLines(args: string[], cwd: string, onLine: (line: string) => boolean): Promise<void> {
     return new Promise((resolve, reject) => {
-        const rg = spawn(getRipgrepPath(), args, { stdio: ['ignore', 'pipe', 'pipe'] });
+        const rg = spawn(getRipgrepPath(), args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
         let stopped = false;
         let sawOutput = false;
         let stderr = '';

@@ -77,8 +77,8 @@ export const shellFileAttribution = new ShellFileAttribution({
   activity: (generation, id, active) => shellTrackingCoverage.tool(generation, id, active),
   drainEvents: drainWorkspaceEvents,
   observation: (generation, healthy) => shellTrackingCoverage.observation(generation, healthy),
-  read: async (file) => {
-    if (shouldExcludePath(file)) throw new ExcludedShellCandidate('Excluded path');
+  read: async (file, workspace) => {
+    if (shouldExcludePath(file, workspace)) throw new ExcludedShellCandidate('Excluded path');
     try {
       const stat = await fs.lstat(file);
       if (!stat.isFile() || stat.size > 1_000_000) throw new ExcludedShellCandidate('Unsupported candidate');
